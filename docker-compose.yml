@@ -1,4 +1,3 @@
-
 name: psdku
 
 services:
@@ -7,8 +6,6 @@ services:
     build:
       context: ./product-service
       dockerfile: Dockerfile
-    ports:
-      - "3000:3000"
     environment:
       DB_HOST: product-db
       DB_USER: appuser
@@ -40,8 +37,6 @@ services:
     build:
       context: ./cart-service
       dockerfile: Dockerfile
-    ports:
-      - "3001:3001"
     environment:
       DB_CONNECTION: pgsql
       DB_HOST: cart-db
@@ -75,8 +70,6 @@ services:
     build:
       context: ./review-service
       dockerfile: Dockerfile
-    ports:
-      - "3002:3002"
     environment:
       HOST: 0.0.0.0
       PORT: 3002
@@ -153,6 +146,18 @@ services:
       retries: 5
       start_period: 30s
       timeout: 5s
+  gateway:
+    build: ./gateway
+    ports:
+      - "8080:8080"
+    environment:
+      PRODUCT_URL: http://product-service:3000
+      CART_URL: http://cart-service:3001
+      REVIEW_URL: http://review-service:3002
+    depends_on:
+      - product-service
+      - cart-service
+      - review-service
 
 volumes:
   product-db-data:
