@@ -4,6 +4,7 @@ const productRoutes = require('./routes/productRoutes');
 
 const app = express()
 
+
 app.use(cors());
 app.use(express.json({limit: '3mb'}));
 
@@ -13,6 +14,7 @@ app.get('/health', (req, res) => {
         service: "product-service"
     });
 });
+
 
 app.use("/products", productRoutes)
 

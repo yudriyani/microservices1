@@ -55,8 +55,6 @@ services:
       POSTGRES_DB: cartdb
       POSTGRES_USER: appuser
       POSTGRES_PASSWORD: apppassword
-    ports:
-      - "5432:5432"
     volumes:
       - cart-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -88,8 +86,6 @@ services:
     environment:
       MONGO_INITDB_ROOT_USERNAME: appuser
       MONGO_INITDB_ROOT_PASSWORD: apppassword
-    ports:
-      - "27018:27017"
     volumes:
       - review-db-data:/data/db
     healthcheck:
@@ -97,15 +93,13 @@ services:
       interval: 10s
       retries: 5
       start_period: 20s
-      timeout: 5s
+      timeout: 30s
 
   # ORDER SERVICE
   order-service:
     build:
       context: ./order-service
       dockerfile: Dockerfile
-    ports:
-      - "3003:80"
     environment:
       APP_ENV: production
       APP_DEBUG: "false"
@@ -146,6 +140,7 @@ services:
       retries: 5
       start_period: 30s
       timeout: 5s
+
   gateway:
     build: ./gateway
     ports:
@@ -154,6 +149,9 @@ services:
       PRODUCT_URL: http://product-service:3000
       CART_URL: http://cart-service:3001
       REVIEW_URL: http://review-service:3002
+      ORDER_URL: http://order-service:80
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET belum diisi di file .env}
+      
     depends_on:
       - product-service
       - cart-service

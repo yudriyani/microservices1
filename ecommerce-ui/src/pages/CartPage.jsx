@@ -1,6 +1,6 @@
 // src/pages/CartPage.jsx
 // Halaman keranjang: isi dari cart-service, nama dan harga dari product-service.
-
+import { useAuth } from '../auth/AuthContext'
 import { useState } from 'react'
 import { getCartDetail } from '../api/aggregate'
 import { clearCart, removeCartItem, updateCartItem } from '../api/cartApi'
@@ -9,7 +9,9 @@ import { useAsync } from '../hooks/useAsync'
 import { describeError, formatRupiah } from '../utils/format'
 import { getProductImage, hideBrokenImage } from '../utils/productImage'
 
-export default function CartPage({ userId }) {
+export default function CartPage() {
+  const { user } = useAuth()
+  const userId = user.id
   const { loading, data, error, reload } = useAsync(() => getCartDetail(userId), [userId])
   const [actionError, setActionError] = useState(null)
 

@@ -1,0 +1,9 @@
+.env
+node_modules/
+vendor/
+dist/
+__pycache__/
+.venv/
+*.bak
+login-*.json
+body*.json
