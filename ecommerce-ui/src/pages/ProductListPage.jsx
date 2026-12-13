@@ -13,7 +13,7 @@ export default function ProductListPage() {
   const [searchParams] = useSearchParams()
   const keyword = (searchParams.get('q') ?? '').toLowerCase()
 
-  const products = data ? data.filter((product) => product.name.toLowerCase().includes(keyword)) : []
+  const products = data ? data.products.filter((product) => product.name.toLowerCase().includes(keyword)) : []
 
   return (
     <section>
@@ -24,6 +24,12 @@ export default function ProductListPage() {
 
       <h1>Produk</h1>
       <AsyncView loading={loading} error={error} onRetry={reload}>
+        {data?.meta.stale && (
+          <p className="alert alert-info">
+            Daftar produk ditampilkan dari data terakhir yang tersimpan. Stok dan harga mungkin
+            belum yang terbaru.
+          </p>
+        )}
         {data && products.length === 0 && <p className="muted">Tidak ada produk yang cocok.</p>}
         {products.length > 0 && (
           <div className="grid">

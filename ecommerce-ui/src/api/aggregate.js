@@ -10,8 +10,8 @@ import { getProductReviews } from './reviewApi'
 // Daftar produk beserta ringkasan rating.
 // Penggabungan sekarang dilakukan gateway: browser cukup memanggil /catalog satu kali.
 export async function getProductsWithRating() {
-  const response = await request(import.meta.env.VITE_PRODUCT_URL, '/catalog')
-  return response.data
+  const { data, meta } = await request(import.meta.env.VITE_PRODUCT_URL, '/catalog')
+  return { products: data, meta }
 }
 
 // Detail satu produk beserta review-nya. Produk wajib ada, review boleh gagal.
@@ -33,7 +33,6 @@ export async function getProductDetail(productId) {
 // Cart-service hanya menyimpan product_id, jadi detail produk diambil satu per satu.
 export async function getCartDetail(userId) {
   const cart = await getCart(userId)
-
   const items = await Promise.all(
     cart.items.map(async (item) => {
       try {

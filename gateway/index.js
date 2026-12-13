@@ -1,73 +1,18 @@
-
 import cors from 'cors'
 import express from 'express'
 import { rateLimit } from 'express-rate-limit'
-import { createProxyMiddleware, fixRequestBody } from 'http-proxy-middleware'
+import { fixRequestBody } from 'http-proxy-middleware'
 import { authenticate, login, rejectUnauthenticated } from './auth.js'
+import { catalog } from './catalog.js'
+import { config } from './config.js'
+import { sendFailure } from './failures.js'
 import { authorize } from './policy.js'
-
-const PORT = process.env.PORT ?? 8080
-
-const PRODUCT_URL = process.env.PRODUCT_URL ?? 'http://localhost:3000'
-const CART_URL = process.env.CART_URL ?? 'http://localhost:3001'
-const REVIEW_URL = process.env.REVIEW_URL ?? 'http://localhost:3002'
-const ORDER_URL = process.env.ORDER_URL ?? 'http://localhost:3003'
+import { serviceProxy } from './proxy.js'
+import { upstreams } from './upstream.js'
 
 const app = express()
 
 app.use(cors())
-
-// Aggregation: produk beserta rating dalam satu response
-app.get('/catalog', async (req, res) => {
-    try {
-        const productResponse = await fetch(`${PRODUCT_URL}/products`)
-
-        if (!productResponse.ok) {
-            return res.status(502).json({
-                message: 'Product service mengembalikan error',
-            })
-        }
-
-        const { data: products } = await productResponse.json()
-
-        const catalog = await Promise.all(
-            products.map(async (product) => {
-                try {
-                    const reviewResponse = await fetch(
-                        `${REVIEW_URL}/reviews/product/${product.id}`,
-                    )
-
-                    if (!reviewResponse.ok) {
-                        throw new Error('Review service error')
-                    }
-
-                    const { data } = await reviewResponse.json()
-
-                    return {
-                        ...product,
-                        rating: data.summary,
-                    }
-                } catch {
-                    return {
-                        ...product,
-                        rating: null,
-                    }
-                }
-            }),
-        )
-
-        res.json({
-            message: 'Berhasil mengambil katalog',
-            data: catalog,
-        })
-    } catch (error) {
-        console.error('Catalog error:', error)
-
-        res.status(503).json({
-            message: 'Product service tidak dapat dihubungi, coba lagi nanti',
-        })
-    }
-})
 
 // Batas percobaan login
 const loginLimiter = rateLimit({
@@ -98,6 +43,12 @@ app.get('/auth/me', authenticate, (req, res) => {
 // Autentikasi dan otorisasi request lainnya
 app.use(authenticate)
 app.use(authorize)
+app.get('/health/circuits', (req, res) => {
+    res.json({ message: 'Berhasil', data: Object.values(upstreams).map((upstream) => upstream.breaker.snapshot()) })
+})
+
+// Endpoint gabungan yang dikerjakan gateway sendiri.
+app.use(catalog)
 
 // Meneruskan identitas pengguna ke service
 function forwardIdentity(proxyReq, req) {
@@ -113,25 +64,16 @@ function forwardIdentity(proxyReq, req) {
     fixRequestBody(proxyReq, req)
 }
 
-// Daftar route proxy
+// Path di sebelah kiri diteruskan ke service di sebelah kanan (lihat config.js).
 const routes = {
-    '/products': PRODUCT_URL,
-    '/carts': CART_URL,
-    '/reviews': REVIEW_URL,
-    '/orders': ORDER_URL,
+    '/products': 'product',
+    '/carts': 'cart',
+    '/reviews': 'review',
+    '/orders': 'order',
 }
 
-for (const [path, target] of Object.entries(routes)) {
-    app.use(
-        createProxyMiddleware({
-            target,
-            changeOrigin: true,
-            pathFilter: path,
-            on: {
-                proxyReq: forwardIdentity,
-            },
-        }),
-    )
+for (const [path, service] of Object.entries(routes)) {
+    app.use(serviceProxy({ path, service, forwardIdentity }))
 }
 
 // Penanganan error
@@ -142,6 +84,8 @@ app.use((error, req, res, next) => {
         })
     }
 
+    if (sendFailure(res, error)) return
+
     console.error(error)
 
     res.status(500).json({
@@ -150,11 +94,11 @@ app.use((error, req, res, next) => {
 })
 
 // Menjalankan gateway
-app.listen(PORT, (error) => {
+app.listen(config.port, (error) => {
     if (error) {
         console.error(`Gateway gagal berjalan: ${error.message}`)
         process.exit(1)
     }
 
-    console.log(`Gateway di http://localhost:${PORT}`)
+    console.log(`Gateway di http://localhost:${config.port}`)
 })

@@ -9,13 +9,17 @@ use App\Services\CartService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Log;
 use Throwable;
+use App\Exceptions\ProductServiceUnavailable;
+use App\Services\ProductClient;
 
 class CartController extends Controller
 {
     // CartService disuntikkan otomatis oleh Laravel (dependency
     // injection).
-    public function __construct(private CartService $cartService)
-    {
+    public function __construct(
+        private CartService $cartService,
+        private ProductClient $products,
+    ) {
     }
 
     // GET /carts/{userId}
@@ -31,12 +35,14 @@ class CartController extends Controller
         }
     }
 
-    // POST /carts (validasi sudah dijalankan oleh
-    // AddCartItemRequest)
     public function store(AddCartItemRequest $request): JsonResponse
     {
         try {
             $data = $request->validated();
+
+            if (! $this->products->exists($data['product_id'])) {
+                return response()->json(['message' => 'Produk tidak ditemukan'], 404);
+            }
 
             $item = $this->cartService->addItem(
                 $data['user_id'],
@@ -44,12 +50,14 @@ class CartController extends Controller
                 $data['quantity'] ?? 1
             );
 
-            // 201 kalau item baru dibuat, 200 kalau hanya menambah
-            // jumlah item yang sudah ada.
             return response()->json([
                 'message' => 'Item berhasil ditambahkan ke keranjang',
                 'data' => $item,
             ], $item->wasRecentlyCreated ? 201 : 200);
+        } catch (ProductServiceUnavailable $e) {
+            Log::error($e->getMessage());
+
+            return response()->json(['message' => 'product-service sedang bermasalah'], 503);
         } catch (Throwable $e) {
             return $this->errorResponse($e, 'menambahkan item');
         }

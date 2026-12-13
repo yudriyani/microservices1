@@ -35,4 +35,8 @@ return [
         ],
     ],
 
+    'product' => [
+    'url' => env('PRODUCT_SERVICE_URL', 'http://localhost:3000'),
+    ],
+
 ];
