@@ -1,11 +1,10 @@
 # app/clients/product_client.py
 import os
-
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
-
 from app.exceptions import ProductServiceUnavailableError
+from app.observability import propagation_headers
 
 TIMEOUT_SECONDS = 1
 
@@ -33,6 +32,7 @@ def product_exists(product_id):
     try:
         response = session.get(
             f"{base_url}/products/{product_id}",
+            headers=propagation_headers(),  # ID request ikut ke product-service
             timeout=TIMEOUT_SECONDS,
         )
     except requests.RequestException as error:

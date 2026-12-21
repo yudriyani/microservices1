@@ -4,8 +4,9 @@
 import { Router } from 'express'
 import { createProxyMiddleware } from 'http-proxy-middleware'
 import { config } from './config.js'
-import { UpstreamError, sendFailure } from './failures.js'
-import { CircuitOpenError } from './failures.js'
+import { CircuitOpenError, UpstreamError, sendFailure } from './failures.js'
+import { log } from './logger.js'
+import { metrics } from './metrics.js'
 import { upstreams } from './upstream.js'
 
 export function serviceProxy({ path, service, forwardIdentity }) {
@@ -13,9 +14,11 @@ export function serviceProxy({ path, service, forwardIdentity }) {
   const { breaker } = upstreams[service]
 
   // Mencatat hasil request ke breaker. Hanya yang pertama dihitung.
-  function settle(req, ok) {
+    function settle(req, ok) {
     if (req.circuitSettled) return
     req.circuitSettled = true
+    metrics.upstreamCalls.inc({ upstream: name, outcome: ok ? 'ok' : 'error' })
+    metrics.upstreamDuration.observe({ upstream: name }, (Date.now() - req.startedAt) / 1000)
     if (ok) breaker.recordSuccess()
     else breaker.recordFailure()
   }
@@ -23,7 +26,10 @@ export function serviceProxy({ path, service, forwardIdentity }) {
   // Pintu masuk: kalau circuit sedang terbuka, tolak sebelum menyentuh service.
   function guard(req, res, next) {
     if (!breaker.tryAcquire()) {
-      return sendFailure(res, new CircuitOpenError(name, breaker.snapshot().retryAfterMs))
+      const retryAfterMs = breaker.snapshot().retryAfterMs
+      log.warn('request ditolak circuit breaker', { upstream: name, retryAfterMs })
+      metrics.upstreamCalls.inc({ upstream: name, outcome: 'rejected' })
+      return sendFailure(res, new CircuitOpenError(name, retryAfterMs))
     }
     // Client memutus koneksi sebelum ada hasil: kembalikan jatah percobaan.
     res.on('close', () => {
@@ -49,6 +55,11 @@ export function serviceProxy({ path, service, forwardIdentity }) {
         const failure = new UpstreamError(`${name} ${error.code ?? error.message}`, {
           service: name,
           code: timeout ? 'TIMEOUT' : 'NETWORK',
+        })
+        log.warn('proxy gagal menghubungi service', {
+          upstream: name,
+          code: failure.code,
+          ms: waited,
         })
         settle(req, false)
         sendFailure(res, failure)

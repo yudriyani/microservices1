@@ -1,113 +1,119 @@
+// resilience.js
 import { CircuitOpenError } from './failures.js'
+
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// Full jitter: jeda dipilih acak antara 0 dan batas atas yang naik dua kali lipat
-// setiap percobaan, tetapi tidak melewati capMs.
 export function backoffDelay(attempt, { baseMs, capMs }, random = Math.random) {
-  const ceiling = Math.min(capMs, baseMs * 2 ** attempt)
-  return Math.floor(random() * ceiling)
+    const ceiling = Math.min(capMs, baseMs * 2 ** attempt)
+    return Math.floor(random() * ceiling)
 }
-
 
 export async function retry(
-  task,
-  {
-    retries,
-    baseMs,
-    capMs,
-    budgetMs = Infinity,
-    shouldRetry = () => true,
-    random = Math.random,
-    wait = sleep,
-    now = Date.now,
-  },
+    task,
+    {
+        retries,
+        baseMs,
+        capMs,
+        budgetMs = Infinity,
+        shouldRetry = () => true,
+        random = Math.random,
+        wait = sleep,
+        now = Date.now,
+        onRetry = () => {},
+    },
 ) {
-  const deadline = now() + budgetMs
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await task({ attempt, remainingMs: deadline - now() })
-    } catch (error) {
-      if (attempt >= retries || !shouldRetry(error)) throw error
-
-      let delay = backoffDelay(attempt, { baseMs, capMs }, random)
-      // Kalau service meminta kita menunggu (Retry-After), hormati permintaan itu.
-      if (error.retryAfterMs !== undefined) delay = Math.max(delay, error.retryAfterMs)
-      // Sisa anggaran tidak cukup untuk menunggu lalu mencoba lagi: berhenti sekarang.
-      if (delay >= deadline - now()) throw error
-
-      await wait(delay)
+    const deadline = now() + budgetMs
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await task({ attempt, remainingMs: deadline - now() })
+        } catch (error) {
+            if (attempt >= retries || !shouldRetry(error)) throw error
+            let delay = backoffDelay(attempt, { baseMs, capMs }, random)
+            if (error.retryAfterMs !== undefined) delay = Math.max(delay, error.retryAfterMs)
+            if (delay >= deadline - now()) throw error
+            onRetry({ attempt: attempt + 1, delayMs: delay, error })
+            await wait(delay)
+        }
     }
-  }
 }
 
-
 export function createBreaker({
-  name,
-  failureThreshold = 5,
-  resetMs = 10_000,
-  isFailure = () => true,
-  now = Date.now,
+    name,
+    failureThreshold = 5,
+    resetMs = 10_000,
+    isFailure = () => true,
+    now = Date.now,
+    onStateChange = () => {},
 }) {
-  let state = 'closed'
-  let failures = 0
-  let openedAt = 0
-  let probing = false // true selama request percobaan di half-open masih berjalan
+    let state = 'closed'
+    let failures = 0
+    let openedAt = 0
+    let probing = false
 
-  const retryAfterMs = () => Math.max(0, openedAt + resetMs - now())
+    const retryAfterMs = () => Math.max(0, openedAt + resetMs - now())
 
-  function open() {
-    state = 'open'
-    openedAt = now()
-    probing = false
-  }
-
-  // Meminta izin sebelum memanggil service. false berarti ditolak.
-  function tryAcquire() {
-    if (state === 'open') {
-      if (retryAfterMs() > 0) return false
-      state = 'half-open'
-      probing = false
+    function setState(next) {
+        if (next === state) return
+        const from = state
+        state = next
+        onStateChange({ name, from, to: next })
     }
-    if (state === 'half-open') {
-      if (probing) return false // percobaan lain masih berjalan
-      probing = true
+
+    function open() {
+        openedAt = now()
+        probing = false
+        setState('open')
     }
-    return true
-  }
 
-  function recordSuccess() {
-    // Jawaban terlambat dari request lama tidak boleh menutup breaker yang sedang terbuka.
-    if (state === 'open') return
-    failures = 0
-    probing = false
-    state = 'closed'
-  }
-
-  function recordFailure() {
-    if (state === 'half-open') return open()
-    if (state === 'closed' && ++failures >= failureThreshold) open()
-  }
-
-  // Request percobaan dibatalkan sebelum ada hasil: kembalikan jatah percobaannya.
-  function release() {
-    if (state === 'half-open') probing = false
-  }
-
-  async function execute(task) {
-    if (!tryAcquire()) throw new CircuitOpenError(name, retryAfterMs())
-    try {
-      const result = await task()
-      recordSuccess()
-      return result
-    } catch (error) {
-      // Error yang bukan salah service (misalnya 404) berarti service-nya sehat.
-      if (isFailure(error)) recordFailure()
-      else recordSuccess()
-      throw error
+    function tryAcquire() {
+        if (state === 'open') {
+            if (retryAfterMs() > 0) return false
+            setState('half-open')
+            probing = false
+        }
+        if (state === 'half-open') {
+            if (probing) return false
+            probing = true
+            return true
+        }
+        return true
     }
-  }
 
-  const snapshot = () => ({ name, state, failures, retryAfterMs: state === 'open' ? retryAfterMs() : 0 })
+    function recordSuccess() {
+        if (state === 'open') return
+        failures = 0
+        probing = false
+        setState('closed')
+    }
 
-  return { name, tryAcquire, recordSuccess, recordFailure, release, execute, snapshot }
+    function recordFailure() {
+        if (state === 'half-open') return open()
+        if (state === 'closed' && ++failures >= failureThreshold) open()
+    }
+
+    function release() {
+        if (state === 'half-open') probing = false
+    }
+
+    async function execute(task) {
+        if (!tryAcquire()) throw new CircuitOpenError(name, retryAfterMs())
+        try {
+            const result = await task()
+            recordSuccess()
+            return result
+        } catch (error) {
+            if (isFailure(error)) recordFailure()
+            else recordSuccess()
+            throw error
+        }
+    }
+
+    const snapshot = () => ({
+        name,
+        state,
+        failures,
+        retryAfterMs: state === 'open' ? retryAfterMs() : 0,
+    })
+
+    return { name, tryAcquire, recordSuccess, recordFailure, release, execute, snapshot }
 }

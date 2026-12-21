@@ -1,6 +1,8 @@
 import { Router } from 'express'
 import { config } from './config.js'
+import { log } from './logger.js'
 import { upstreams } from './upstream.js'
+
 
 export const catalog = Router()
 
@@ -14,8 +16,13 @@ async function loadProducts() {
     lastGood.savedAt = Date.now()
     return { products: data, stale: false }
   } catch (error) {
-    const fresh = Date.now() - lastGood.savedAt <= config.staleMaxMs
-    if (lastGood.products && fresh) return { products: lastGood.products, stale: true }
+    const ageMs = Date.now() - lastGood.savedAt
+    const fresh = lastGood.products && ageMs <= config.staleMaxMs
+    if (fresh) {
+      log.warn('product-service gagal, memakai daftar produk cadangan', { error, ageMs })
+      return { products: lastGood.products, stale: true }
+    }
+    log.error('product-service gagal dan tidak ada data cadangan', { error })
     throw error
   }
 }
@@ -35,6 +42,9 @@ catalog.get('/catalog', async (req, res) => {
   const data = await Promise.all(products.map(loadRating))
   const degraded = data.some((product) => product.rating === null) ? ['review-service'] : []
 
+  if (degraded.length) {
+    log.warn('katalog dikirim tanpa rating', { degraded, products: data.length })
+  }
   if (stale) res.set('X-Cache', 'stale')
   res.json({ message: 'Berhasil mengambil katalog', data, meta: { stale, degraded } })
 })

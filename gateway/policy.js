@@ -28,6 +28,11 @@ const rules = [
     // Harus login saja. Pemilik datanya hanya bisa diperiksa oleh service.
     { methods: ALL, path: /^\/carts\/items\/\d+$/, access: 'login' },
     { methods: ALL, path: /^\/orders\/\d+(\/pay)?$/, access: 'login' },
+
+    // Keadaan circuit breaker khusus admin
+    { methods: READ, path: /^\/health\/circuits$/, access: 'admin' },
+    { methods: READ, path: /^\/metrics$/, access: 'admin' },
+    { methods: READ, path: /^\/health\/stats$/, access: 'admin' },
 ]
 
 // Membaca body JSON, hanya untuk request yang memang perlu diperiksa isinya.

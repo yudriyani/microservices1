@@ -17,6 +17,7 @@ class ProductClient
     {
         try {
             $response = Http::baseUrl(config('services.product.url'))
+                ->withHeaders(array_filter(['X-Request-Id' => request()->attributes->get('request_id')]))
                 ->timeout(1)
                 ->retry(
                     2,
