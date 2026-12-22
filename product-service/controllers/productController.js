@@ -1,4 +1,6 @@
 const productModel = require('../models/productModel');
+const { publisher } = require('../events');
+const { log } = require('../logger');
 
 // validasi base64 image
 function validateBase64Image(image) {
@@ -140,6 +142,7 @@ async function updateProduct(req, res) {
 }
 
 // DELETE hapus produk
+// DELETE hapus produk
 async function destroy(req, res) {
     try {
         const id = Number(req.params.id);
@@ -150,6 +153,16 @@ async function destroy(req, res) {
         if (!deleted) {
             return res.status(404).json({ message: 'Produk tidak ditemukan' });
         }
+
+        // Terbitkan event setelah produk benar-benar terhapus
+        const requestId = req.get('x-request-id');
+        try {
+            const { eventId, entryId } = await publisher.publish('product.deleted', { product_id: id }, { requestId });
+            log('info', 'event_published', { type: 'product.deleted', event_id: eventId, entry_id: entryId, product_id: id, request_id: requestId });
+        } catch (err) {
+            log('error', 'event_publish_failed', { type: 'product.deleted', product_id: id, request_id: requestId, error: err.message });
+        }
+
         res.status(200).json({ message: 'Berhasil menghapus data produk' });
     } catch (error) {
         res.status(500).json({

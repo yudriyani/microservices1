@@ -11,9 +11,12 @@ services:
       DB_USER: appuser
       DB_PASSWORD: apppassword
       DB_NAME: productdb
+      REDIS_URL: redis://redis:6379
     depends_on:
       product-db:
         condition: service_healthy
+      redis:
+        condition: service_started
 
   product-db:
     image: mysql:8.0
@@ -75,10 +78,14 @@ services:
       MONGO_URI: mongodb://appuser:apppassword@review-db:27017/?authSource=admin
       MONGO_DB_NAME: reviewdb
       PRODUCT_SERVICE_URL: http://product-service:3000
+      REDIS_URL: redis://redis:6379
+      
     depends_on:
       review-db:
         condition: service_healthy
       product-service:
+        condition: service_started
+      redis:
         condition: service_started
 
   review-db:
@@ -141,6 +148,22 @@ services:
       start_period: 30s
       timeout: 5s
 
+
+    # MESSAGE BROKER
+  redis:
+    image: redis:7-alpine
+    container_name: ecommerce-redis
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   gateway:
     build: ./gateway
     ports:
@@ -162,3 +185,4 @@ volumes:
   cart-db-data:
   review-db-data:
   order-db-data:
+  redis-data:
